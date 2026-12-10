@@ -29,6 +29,7 @@
 <iframe id="v-rpg" title="Ravenspire"></iframe>
 <iframe id="v-panel" class="hidden" title="Control Panel"></iframe>
 <iframe id="v-history" class="hidden" title="History"></iframe>
+<iframe id="v-tokenomics" class="hidden" title="Tokenomics"></iframe>
 
 <script>
   if ('serviceWorker' in navigator) {
@@ -39,6 +40,7 @@
     rpg: document.getElementById('v-rpg'),
     panel: document.getElementById('v-panel'),
     history: document.getElementById('v-history'),
+    tokenomics: document.getElementById('v-tokenomics'),
   };
 
   // Boot: forward a /?agent=<id> deep link into the quest world's URL
@@ -47,6 +49,7 @@
   frames.rpg.src = '/rpg' + (agent ? '?agent=' + encodeURIComponent(agent) : '');
   frames.panel.src = '/dashboard';
   frames.history.src = '/history';
+  frames.tokenomics.src = '/tokenomics';
 
   let current = null;
   function show(name) {
@@ -71,7 +74,7 @@
   });
 
   // Initial tab: explicit agent link → quest world; otherwise restore from the hash
-  const initial = agent ? 'rpg' : ({ '#panel': 'panel', '#history': 'history', '#rpg': 'rpg' }[location.hash] || 'rpg');
+  const initial = agent ? 'rpg' : ({ '#panel': 'panel', '#history': 'history', '#tokenomics': 'tokenomics', '#rpg': 'rpg' }[location.hash] || 'rpg');
   show(initial);
 </script>
 </body>

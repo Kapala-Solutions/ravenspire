@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Ravenspire — Tokenomics</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0b0e14">
+<style>
+  :root {
+    --bg: #0b0e14; --panel: #141925; --panel2: #1b2130; --border: #262d3d;
+    --text: #e6ebf5; --muted: #8a94a8; --accent: #5b8cff; --green: #35d07f;
+    --amber: #f5b53d; --blue: #4aa8ff; --gray: #6b7488; --red: #ff5c6c; --purple: #b47bff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  header { display: flex; align-items: center; gap: 12px; padding: 16px 24px; border-bottom: 1px solid var(--border); background: linear-gradient(180deg, #10141d, #0b0e14); position: sticky; top: 0; z-index: 10; flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0; letter-spacing: .3px; font-weight: 600; }
+  header h1 .dot { color: var(--accent); }
+  .spacer { margin-left: auto; }
+  .toplink { color: var(--muted); text-decoration: none; font-size: 13px; cursor: pointer; padding: 6px 12px; border: 1px solid var(--border); border-radius: 8px; background: none; font-family: inherit; }
+  .toplink:hover { color: var(--text); border-color: var(--accent); }
+  .toplink.active { color: var(--text); border-color: var(--accent); background: rgba(91,140,255,0.12); }
+  .wrap { padding: 20px 24px 40px; max-width: 1400px; margin: 0 auto; }
+
+  /* filters */
+  .filters { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: center; margin-bottom: 18px; }
+  .fgroup { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .seg button { background: var(--panel); color: var(--muted); border: 0; border-right: 1px solid var(--border); padding: 6px 11px; font: inherit; font-size: 12px; cursor: pointer; }
+  .seg button:last-child { border-right: 0; }
+  .seg button:hover { color: var(--text); }
+  .seg button.on { background: rgba(91,140,255,0.16); color: var(--text); }
+  select { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; font: inherit; font-size: 12px; max-width: 220px; }
+  select:focus { outline: none; border-color: var(--accent); }
+
+  .banner { background: rgba(91,140,255,0.1); border: 1px solid rgba(91,140,255,0.35); color: var(--text); border-radius: 10px; padding: 10px 14px; margin-bottom: 16px; font-size: 13px; display: none; }
+  .banner.err { background: rgba(255,92,108,0.1); border-color: rgba(255,92,108,0.4); }
+
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 14px; margin-bottom: 26px; }
+  .tile { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
+  .tile .v { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .tile .l { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; margin-top: 4px; }
+  .tile.green .v { color: var(--green); } .tile.blue .v { color: var(--blue); } .tile.amber .v { color: var(--amber); } .tile.purple .v { color: var(--purple); }
+
+  .section-head { display: flex; align-items: baseline; gap: 10px; margin: 8px 0 10px; flex-wrap: wrap; }
+  .section-head h2 { font-size: 15px; margin: 0; font-weight: 600; }
+  .section-head .count, .hint { color: var(--muted); font-size: 12px; }
+  .hint { margin: -4px 0 10px; line-height: 1.5; max-width: 900px; }
+  .table-wrap { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow-x: auto; margin-bottom: 28px; }
+  .table-wrap.scroll { max-height: 420px; overflow-y: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 9px 14px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .4px; position: sticky; top: 0; background: var(--panel2); z-index: 1; }
+  th.sortable { cursor: pointer; user-select: none; } th.sortable:hover { color: var(--text); }
+  tr:last-child td { border-bottom: none; }
+  tbody tr:hover td { background: rgba(255,255,255,0.025); }
+  tr.clickable { cursor: pointer; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.muted, .muted { color: var(--muted); }
+  .task-cell { max-width: 340px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+  .pill { font-size: 11px; padding: 2px 8px; border-radius: 20px; background: var(--panel2); border: 1px solid var(--border); color: var(--muted); }
+  .pill.claude { color: var(--purple); } .pill.codex { color: var(--green); }
+  .lowconf { color: var(--amber); font-size: 11px; margin-left: 6px; }
+  tr.allrow td { background: rgba(91,140,255,0.06); font-weight: 600; }
+  .empty { text-align: center; color: var(--muted); padding: 36px; }
+
+  .bar { display: inline-block; height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--accent), #7fa8ff); vertical-align: middle; margin-right: 8px; }
+  .stack { display: inline-flex; width: 130px; height: 9px; border-radius: 4px; overflow: hidden; background: var(--panel2); vertical-align: middle; }
+  .stack i { display: block; height: 100%; }
+  .mdot { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+
+  /* planner */
+  .planner { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px 20px; margin-bottom: 14px; display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: center; }
+  .planner .pick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
+  .planner .out { display: flex; gap: 28px; flex-wrap: wrap; }
+  .planner .big { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .planner .sub { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; }
+  .planner .plan { color: var(--amber); }
+  .typesel { padding: 3px 6px; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1><span class="dot">●</span> 🐦‍⬛ Ravenspire · Tokenomics</h1>
+  <div class="spacer"></div>
+  <button class="toplink" id="refreshBtn" title="Reload">↻ Refresh</button>
+  <a class="toplink" href="/dashboard">📊 Control Panel</a>
+  <a class="toplink" href="/history">📈 History</a>
+  <a class="toplink active" href="/tokenomics">🪙 Tokenomics</a>
+  <a class="toplink" href="/" title="Quest world — the JRPG view">⚔️ Quest world</a>
+</header>
+
+<div class="wrap">
+  <div class="banner" id="banner"></div>
+
+  <div class="filters">
+    <div class="fgroup">Range
+      <span class="seg" id="fRange">
+        <button data-v="7">7d</button><button data-v="30">30d</button><button data-v="90">90d</button><button data-v="0" class="on">All</button>
+      </span>
+    </div>
+    <div class="fgroup">Tokens
+      <span class="seg" id="fTokens" title="Work = input + output + cache writes. Cache reads re-send context every turn, are ~95% of raw volume, and cost ~10× less.">
+        <button data-v="work" class="on">Work</button><button data-v="total">All (incl. cache reads)</button>
+      </span>
+    </div>
+    <div class="fgroup">Tool <select id="fSource"><option value="all">Claude + Codex</option><option value="claude">Claude Code</option><option value="codex">Codex</option></select></div>
+    <div class="fgroup">Project <select id="fProject"><option value="all">All projects</option></select></div>
+    <div class="fgroup">Model <select id="fModel"><option value="all">All models</option></select></div>
+    <div class="fgroup">Ignore tasks under
+      <select id="fMin"><option value="1000">1k tokens</option><option value="10000">10k tokens</option><option value="50000" selected>50k tokens</option><option value="200000">200k tokens</option></select>
+    </div>
+  </div>
+
+  <div class="tiles" id="tiles"></div>
+
+  <div class="section-head"><h2>Projects</h2><span class="count" id="projCount"></span></div>
+  <div class="hint">Grouped by project folder. Git worktrees and subfolders roll up to their main repo. Click a project to filter everything below.</div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Project</th><th class="num">Tasks</th><th class="num">Tokens</th><th class="num">Active time</th><th class="num">Est. cost</th><th>Model mix</th><th>Claude / Codex</th><th>Last active</th></tr></thead>
+    <tbody id="projBody"></tbody>
+  </table></div>
+
+  <div class="section-head"><h2>Models</h2><span class="count" id="modelCount"></span></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Model</th><th class="num">Tasks</th><th class="num">Tokens</th><th>Share</th><th class="num">Reasoning</th><th class="num">Est. cost</th></tr></thead>
+    <tbody id="modelBody"></tbody>
+  </table></div>
+
+  <div class="section-head"><h2>Planning estimates</h2><span class="count" id="estCount"></span></div>
+  <div class="hint"><b>Typical</b> is the median task; <b>plan for</b> is the 80th percentile — 8 in 10 past tasks came in under it. Time is active work time (idle gaps over 5 minutes excluded). A task is one session, with any subagents it spawned included, typed automatically from its first prompt (you can correct the type in the task list).</div>
+  <div class="planner" id="planner"></div>
+  <div class="table-wrap scroll"><table>
+    <thead><tr><th>Project</th><th>Type</th><th class="num">Samples</th><th class="num">Tokens · typical</th><th class="num">Tokens · plan for</th><th class="num">Time · typical</th><th class="num">Time · plan for</th><th class="num">Cost · typical</th></tr></thead>
+    <tbody id="estBody"></tbody>
+  </table></div>
+
+  <div class="section-head"><h2>Tasks</h2><span class="count" id="taskCount"></span></div>
+  <div class="table-wrap scroll"><table>
+    <thead><tr id="taskHead"></tr></thead>
+    <tbody id="taskBody"></tbody>
+  </table></div>
+</div>
+
+<script>
+  // Inside the Ravenspire shell? Nav links switch tabs instead of reloading.
+  (function () {
+    if (window.parent === window) return;
+    const MAP = { '/': 'rpg', '/dashboard': 'panel', '/history': 'history', '/tokenomics': 'tokenomics', '/rpg': 'rpg' };
+    document.querySelectorAll('a.toplink[href]').forEach((a) => {
+      const view = MAP[a.getAttribute('href')];
+      if (!view) return;
+      a.addEventListener('click', (e) => { e.preventDefault(); parent.postMessage({ type: 'nav', view }, location.origin); });
+    });
+  })();
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  function fmt(n) { n = +n || 0; if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B'; if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M'; if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k'; return String(Math.round(n)); }
+  function money(n) { n = +n || 0; if (n > 0 && n < 0.01) return '$' + n.toFixed(4); return '$' + n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function dur(ms) { ms = +ms || 0; const m = Math.round(ms / 60000); const h = Math.floor(m / 60); if (h > 0) return h + 'h ' + (m % 60) + 'm'; if (m > 0) return m + 'm'; return Math.round(ms / 1000) + 's'; }
+  function when(ms) { if (!ms) return '—'; try { return new Date(ms).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch { return ''; } }
+  function ago(ms) { if (!ms) return '—'; const d = Date.now() - ms; const h = d / 3.6e6; if (h < 1) return Math.max(1, Math.round(d / 60000)) + 'm ago'; if (h < 48) return Math.round(h) + 'h ago'; return Math.round(h / 24) + 'd ago'; }
+  function shortModel(m) { return String(m || '—').replace(/^claude-/, '').replace(/-\d{8}.*$/, ''); }
+  function modelColor(m) {
+    m = String(m).toLowerCase();
+    if (m.includes('opus')) return '#b47bff'; if (m.includes('sonnet')) return '#4aa8ff'; if (m.includes('haiku')) return '#35d07f';
+    if (m.includes('fable')) return '#f5b53d'; if (m.includes('gpt') || m.includes('codex') || m.includes('o3') || m.includes('o4')) return '#ff8a5c';
+    return '#6b7488';
+  }
+
+  const state = { range: 0, tokens: 'work', source: 'all', project: 'all', model: 'all', min: 50000, sort: { key: 'start', dir: -1 }, plannerProject: null, plannerType: 'all' };
+  let data = null, pollTimer = null;
+
+  function qs() {
+    const p = new URLSearchParams();
+    if (state.range) { const d = new Date(Date.now() - state.range * 86400000); p.set('from', d.toISOString().slice(0, 10)); }
+    p.set('tokens', state.tokens); p.set('minTokens', state.min);
+    if (state.source !== 'all') p.set('source', state.source);
+    if (state.project !== 'all') p.set('project', state.project);
+    if (state.model !== 'all') p.set('model', state.model);
+    p.set('limit', 500);
+    return p.toString();
+  }
+
+  async function load() {
+    clearTimeout(pollTimer);
+    try {
+      const r = await fetch('/usage?' + qs());
+      data = await r.json();
+      render();
+      const scanning = data.scan && data.scan.state === 'scanning';
+      pollTimer = setTimeout(load, scanning ? 2000 : 60000);
+    } catch (e) {
+      const b = $('banner'); b.className = 'banner err'; b.style.display = 'block'; b.textContent = 'Could not load usage data: ' + e.message;
+      pollTimer = setTimeout(load, 10000);
+    }
+  }
+
+  function setOptions(sel, values, all, current, label) {
+    const html = ['<option value="all">' + esc(all) + '</option>'].concat(values.map((v) => '<option value="' + esc(v) + '"' + (v === current ? ' selected' : '') + '>' + esc(label ? label(v) : v) + '</option>'));
+    sel.innerHTML = html.join('');
+    sel.value = current;
+  }
+
+  const tokVal = (t) => (state.tokens === 'work' ? t.total - (t.cacheRead || 0) : t.total);
+  const projTok = (p) => (state.tokens === 'work' ? p.work : p.tokens.total);
+
+  function render() {
+    const b = $('banner');
+    if (data.scan && data.scan.state === 'scanning') {
+      b.className = 'banner'; b.style.display = 'block';
+      b.textContent = 'Scanning your Claude Code and Codex history… ' + data.scan.done + ' / ' + data.scan.total + ' files. Numbers fill in as it goes (first run only; later runs only read what changed).';
+    } else if (data.scan && data.scan.error) {
+      b.className = 'banner err'; b.style.display = 'block'; b.textContent = 'Scan error: ' + data.scan.error;
+    } else b.style.display = 'none';
+
+    setOptions($('fProject'), data.filterOptions.projects, 'All projects', state.project);
+    setOptions($('fModel'), data.filterOptions.models, 'All models', state.model, shortModel);
+
+    const T = data.totals;
+    const tokTotal = state.tokens === 'work' ? T.work : T.tokens.total;
+    const hrs = T.activeMs / 3.6e6;
+    $('tiles').innerHTML = [
+      ['', T.tasks.toLocaleString(), 'Tasks'],
+      ['blue', fmt(tokTotal), state.tokens === 'work' ? 'Work tokens' : 'Total tokens'],
+      ['purple', dur(T.activeMs), 'Active time'],
+      ['green', money(T.cost), 'Est. API cost'],
+      ['amber', hrs > 0 ? fmt(tokTotal / hrs) : '—', 'Tokens / active hour'],
+      ['', data.projects.length, 'Projects'],
+    ].map(([c, v, l]) => '<div class="tile ' + c + '"><div class="v">' + esc(v) + '</div><div class="l">' + esc(l) + '</div></div>').join('');
+
+    // Projects
+    const maxTok = Math.max(1, ...data.projects.map(projTok));
+    $('projCount').textContent = data.projects.length + ' projects';
+    $('projBody').innerHTML = data.projects.length ? data.projects.map((p) => {
+      const total = Object.values(p.models).reduce((s, m) => s + m.total, 0) || 1;
+      const mix = Object.entries(p.models).sort((a, b) => b[1].total - a[1].total).map(([m, v]) => '<i style="width:' + (v.total / total * 100).toFixed(2) + '%;background:' + modelColor(m) + '" title="' + esc(m) + ' · ' + fmt(v.total) + ' (' + (v.total / total * 100).toFixed(0) + '%)"></i>').join('');
+      return '<tr class="clickable" data-project="' + esc(p.name) + '"><td><b>' + esc(p.name) + '</b></td><td class="num">' + p.tasks + '</td>'
+        + '<td class="num"><span class="bar" style="width:' + Math.max(2, projTok(p) / maxTok * 90) + 'px"></span>' + fmt(projTok(p)) + '</td>'
+        + '<td class="num">' + dur(p.activeMs) + '</td><td class="num">' + (p.cost || p.costPartial ? money(p.cost) + (p.costPartial ? '<span class="muted" title="Some models have no price table (e.g. Codex), so this is a lower bound"> +</span>' : '') : '<span class="muted">n/a</span>') + '</td>'
+        + '<td><span class="stack">' + mix + '</span></td>'
+        + '<td class="muted"><span class="pill claude">' + (p.sources.claude || 0) + '</span> <span class="pill codex">' + (p.sources.codex || 0) + '</span></td>'
+        + '<td class="muted">' + ago(p.last) + '</td></tr>';
+    }).join('') : '<tr><td colspan="8" class="empty">No tasks match these filters.</td></tr>';
+
+    // Models
+    const mtot = data.models.reduce((s, m) => s + (state.tokens === 'work' ? m.work : m.total), 0) || 1;
+    $('modelCount').textContent = data.models.length + ' models';
+    $('modelBody').innerHTML = data.models.map((m) => {
+      const v = state.tokens === 'work' ? m.work : m.total;
+      return '<tr><td><span class="mdot" style="background:' + modelColor(m.model) + '"></span>' + esc(m.model) + '</td><td class="num">' + m.tasks + '</td><td class="num">' + fmt(v) + '</td>'
+        + '<td><span class="bar" style="width:' + Math.max(2, v / mtot * 160) + 'px;background:' + modelColor(m.model) + '"></span><span class="muted">' + (v / mtot * 100).toFixed(1) + '%</span></td>'
+        + '<td class="num muted">' + (m.reasoning ? fmt(m.reasoning) : '—') + '</td>'
+        + '<td class="num">' + (m.priced ? money(m.cost) : '<span class="muted" title="No price table for this model">n/a</span>') + '</td></tr>';
+    }).join('') || '<tr><td colspan="6" class="empty">No data.</td></tr>';
+
+    renderEstimates();
+    renderTasks();
+  }
+
+  function renderEstimates() {
+    const rows = data.estimates.rows;
+    $('estCount').textContent = 'tasks ≥ ' + fmt(data.estimates.minTokens) + ' tokens · ' + rows.filter((r) => r.type === 'all').length + ' projects';
+    // planner
+    const projects = [...new Set(rows.map((r) => r.project))];
+    if (!projects.includes(state.plannerProject)) state.plannerProject = state.project !== 'all' && projects.includes(state.project) ? state.project : (projects.slice().sort((a, b) => (rows.find((r) => r.project === b && r.type === 'all') || { n: 0 }).n - (rows.find((r) => r.project === a && r.type === 'all') || { n: 0 }).n)[0] || null);
+    const types = rows.filter((r) => r.project === state.plannerProject && r.type !== 'all').sort((a, b) => b.n - a.n).map((r) => r.type);
+    if (state.plannerType !== 'all' && !types.includes(state.plannerType)) state.plannerType = 'all';
+    const row = rows.find((r) => r.project === state.plannerProject && r.type === state.plannerType);
+    const opt = (v, cur, l) => '<option value="' + esc(v) + '"' + (v === cur ? ' selected' : '') + '>' + esc(l || v) + '</option>';
+    $('planner').innerHTML = projects.length ? (
+      '<div class="pick">Planning a <select id="pType">' + opt('all', state.plannerType, 'task (any type)') + types.map((t) => opt(t, state.plannerType)).join('') + '</select> on <select id="pProj">' + projects.map((p) => opt(p, state.plannerProject)).join('') + '</select></div>'
+      + (row ? '<div class="out"><div><div class="big">' + fmt(row.tokens.median) + '</div><div class="sub">tokens · typical</div></div><div><div class="big plan">' + fmt(row.tokens.p80) + '</div><div class="sub">tokens · plan for</div></div>'
+        + '<div><div class="big">' + dur(row.activeMs.median) + '</div><div class="sub">time · typical</div></div><div><div class="big plan">' + dur(row.activeMs.p80) + '</div><div class="sub">time · plan for</div></div>'
+        + '<div><div class="big">' + (row.cost.median ? money(row.cost.median) : '—') + '</div><div class="sub">cost · typical</div></div>'
+        + '<div><div class="big muted">' + row.n + '</div><div class="sub">past tasks' + (row.n < 3 ? ' · low confidence' : '') + '</div></div></div>' : '')
+    ) : '<span class="muted">Not enough history yet for estimates.</span>';
+    const pp = $('pProj'), pt = $('pType');
+    if (pp) pp.onchange = () => { state.plannerProject = pp.value; renderEstimates(); };
+    if (pt) pt.onchange = () => { state.plannerType = pt.value; renderEstimates(); };
+
+    $('estBody').innerHTML = rows.length ? rows.map((r) => '<tr' + (r.type === 'all' ? ' class="allrow"' : '') + '><td>' + (r.type === 'all' ? esc(r.project) : '') + '</td><td>' + (r.type === 'all' ? 'all types' : esc(r.type)) + '</td>'
+      + '<td class="num">' + r.n + (r.n < 3 ? '<span class="lowconf" title="Fewer than 3 past tasks">low n</span>' : '') + '</td>'
+      + '<td class="num">' + fmt(r.tokens.median) + '</td><td class="num">' + fmt(r.tokens.p80) + '</td>'
+      + '<td class="num">' + dur(r.activeMs.median) + '</td><td class="num">' + dur(r.activeMs.p80) + '</td>'
+      + '<td class="num">' + (r.cost.median ? money(r.cost.median) : '<span class="muted">—</span>') + '</td></tr>').join('')
+      : '<tr><td colspan="8" class="empty">No tasks above the size threshold.</td></tr>';
+  }
+
+  const COLS = [
+    ['start', 'Started'], ['project', 'Project'], ['source', 'Tool'], ['task', 'Task'], ['type', 'Type'], ['model', 'Model'],
+    ['tokens', 'Tokens', 'num'], ['activeMs', 'Active', 'num'], ['cost', 'Cost', 'num'],
+  ];
+  function renderTasks() {
+    const { key, dir } = state.sort;
+    const val = (t) => key === 'tokens' ? tokVal(t.tokens) : key === 'model' ? (t.primaryModel || '') : key === 'cost' ? (t.cost == null ? -1 : t.cost) : t[key];
+    const list = data.tasks.slice().sort((a, b) => { const x = val(a), y = val(b); return (x > y ? 1 : x < y ? -1 : 0) * dir; });
+    $('taskHead').innerHTML = COLS.map(([k, l, c]) => '<th class="sortable ' + (c || '') + '" data-k="' + k + '">' + l + (key === k ? (dir > 0 ? ' ▲' : ' ▼') : '') + '</th>').join('');
+    $('taskCount').textContent = 'showing ' + list.length + ' of ' + data.taskCount;
+    const types = data.filterOptions.types;
+    $('taskBody').innerHTML = list.length ? list.map((t) => {
+      const models = Object.entries(t.models).sort((a, b) => b[1].total - a[1].total);
+      const mlabel = models.map(([m, v]) => '<span class="mdot" style="background:' + modelColor(m) + '"></span>' + esc(shortModel(m)) + (models.length > 1 ? ' <span class="muted">' + Math.round(v.total / t.tokens.total * 100) + '%</span>' : '')).join(' &nbsp; ');
+      return '<tr><td class="muted">' + when(t.start) + '</td><td>' + esc(t.project) + '</td><td><span class="pill ' + esc(t.source) + '">' + esc(t.source) + '</span></td>'
+        + '<td class="task-cell" title="' + esc(t.task) + '">' + esc(t.task || '—') + '</td>'
+        + '<td><select class="typesel" data-id="' + esc(t.id) + '">' + types.map((x) => '<option' + (x === t.type ? ' selected' : '') + '>' + x + '</option>').join('') + '</select>' + (t.typeAuto ? '' : ' <span class="muted" title="set by you">✎</span>') + '</td>'
+        + '<td>' + mlabel + '</td><td class="num">' + fmt(tokVal(t.tokens)) + '</td><td class="num">' + dur(t.activeMs) + '</td>'
+        + '<td class="num">' + (t.cost == null ? '<span class="muted">n/a</span>' : money(t.cost)) + '</td></tr>';
+    }).join('') : '<tr><td colspan="9" class="empty">No tasks match these filters.</td></tr>';
+  }
+
+  // ---- events ----
+  function seg(id, key, cast) {
+    $(id).addEventListener('click', (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      state[key] = cast ? cast(b.dataset.v) : b.dataset.v;
+      [...$(id).children].forEach((x) => x.classList.toggle('on', x === b));
+      load();
+    });
+  }
+  seg('fRange', 'range', Number); seg('fTokens', 'tokens');
+  $('fSource').onchange = (e) => { state.source = e.target.value; load(); };
+  $('fProject').onchange = (e) => { state.project = e.target.value; load(); };
+  $('fModel').onchange = (e) => { state.model = e.target.value; load(); };
+  $('fMin').onchange = (e) => { state.min = +e.target.value; load(); };
+  $('refreshBtn').onclick = load;
+  $('projBody').addEventListener('click', (e) => { const tr = e.target.closest('tr[data-project]'); if (tr) { state.project = state.project === tr.dataset.project ? 'all' : tr.dataset.project; load(); } });
+  $('taskHead').addEventListener('click', (e) => {
+    const th = e.target.closest('th[data-k]'); if (!th) return;
+    state.sort = { key: th.dataset.k, dir: state.sort.key === th.dataset.k ? -state.sort.dir : -1 };
+    renderTasks();
+  });
+  $('taskBody').addEventListener('change', async (e) => {
+    const s = e.target.closest('select.typesel'); if (!s) return;
+    await fetch('/usage/label', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: s.dataset.id, type: s.value }) });
+    load();
+  });
+
+  load();
+</script>
+</body>
+</html>

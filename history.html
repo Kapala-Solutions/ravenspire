@@ -140,6 +140,7 @@
     <button class="toplink" id="refreshBtn" onclick="loadAll()" title="Reload history">↻ Refresh</button>
         <a class="toplink" href="/dashboard">📊 Control Panel</a>
     <a class="toplink active" href="/history">📈 History</a>
+    <a class="toplink" href="/tokenomics">🪙 Tokenomics</a>
     <a class="toplink" href="/" title="Quest world — the JRPG view">⚔️ Quest world</a>
     <button class="icon-btn" id="settingsBtn" title="Settings" aria-label="Settings" onclick="openSettings()">⚙</button>
   </header>
@@ -210,7 +211,7 @@
   // Running inside the Ravenspire shell? Nav links switch tabs instead of reloading.
   (function() {
     if (window.parent === window) return;
-    const MAP = { '/': 'rpg', '/dashboard': 'panel', '/history': 'history', '/rpg': 'rpg' };
+    const MAP = { '/': 'rpg', '/dashboard': 'panel', '/history': 'history', '/tokenomics': 'tokenomics', '/rpg': 'rpg' };
     document.querySelectorAll('a.toplink[href]').forEach(a => {
       const view = MAP[a.getAttribute('href')];
       if (!view) return;

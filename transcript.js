@@ -169,4 +169,4 @@ function parseTranscript(transcriptPath) {
   };
 }
 
-module.exports = { parseTranscript, estimateCost, costBreakdown, priceFor };
+module.exports = { parseTranscript, estimateCost, costBreakdown, priceFor, extractPromptText };

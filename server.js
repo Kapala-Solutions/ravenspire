@@ -9,6 +9,7 @@ const { persona, personaAt, NAMES } = require('./persona');
 const { describeActivity } = require('./activity');
 const roles = require('./roles');
 const { startDesktopWatcher } = require('./desktop-watcher');
+const { createUsageStore } = require('./usage');
 
 // Assign a persona whose name isn't already used by another live session.
 function assignPersona(id) {
@@ -491,6 +492,31 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  // Tokenomics: per-task tokens/time/cost rolled up by project folder, plus planning
+  // estimates. Built from the Claude/Codex transcripts on disk (see usage.js).
+  // GET /usage?from=&to=&source=&project=&model=&tokens=total|work&minTokens=
+  if (req.method === 'GET' && req.url.split('?')[0] === '/usage') {
+    usageStore.refreshIfStale();
+    const q = Object.fromEntries(new URL(req.url, 'http://localhost').searchParams);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(usageStore.query(q)));
+    return;
+  }
+  // Override a task's auto-detected type: POST /usage/label {id, type|null}
+  if (req.method === 'POST' && req.url === '/usage/label') {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      try {
+        const { id, type } = JSON.parse(body);
+        const ok = typeof id === 'string' && usageStore.setLabel(id, type == null ? null : type);
+        res.writeHead(ok ? 200 : 400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok }));
+      } catch { res.writeHead(400); res.end('{"error":"bad json"}'); }
+    });
+    return;
+  }
+
   // Debug/status
   if (req.url === '/status' || req.url === '/debug') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -811,6 +837,7 @@ const server = http.createServer((req, res) => {
   if (urlPath === '/') urlPath = '/app.html';                 // shell: keeps all views mounted
   else if (urlPath === '/dashboard' || urlPath === '/dashboard/') urlPath = '/dashboard.html';
   else if (urlPath === '/history' || urlPath === '/history/') urlPath = '/history.html';
+  else if (urlPath === '/tokenomics' || urlPath === '/tokenomics/') urlPath = '/tokenomics.html';
   else if (urlPath === '/rpg' || urlPath === '/rpg/' || urlPath === '/game') urlPath = '/rpg.html';
   let filePath = path.join(__dirname, urlPath);
   const ext = path.extname(filePath);
@@ -838,6 +865,8 @@ wss.on('connection', (ws) => {
 });
 
 loadState();
+const usageStore = createUsageStore();
+usageStore.refresh(); // background backfill of Claude/Codex transcripts; never blocks startup
 server.listen(PORT, '0.0.0.0', () => {
   const os = require('os');
   const nets = os.networkInterfaces();
@@ -852,6 +881,7 @@ server.listen(PORT, '0.0.0.0', () => {
   Quest world:   http://localhost:${PORT}
   Control panel: http://localhost:${PORT}/dashboard
   History:       http://localhost:${PORT}/history
+  Tokenomics:    http://localhost:${PORT}/tokenomics
   Network:       http://${localIP}:${PORT}
   Events:        POST http://localhost:${PORT}/event
 

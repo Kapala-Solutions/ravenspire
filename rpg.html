@@ -140,6 +140,7 @@
     <span class="rpg-btn" id="crtBtn" title="Toggle retro scanlines">📺 CRT</span>
     <a class="rpg-btn" href="/dashboard">📊 Panel</a>
     <a class="rpg-btn" href="/history">📈 History</a>
+    <a class="rpg-btn" href="/tokenomics">🪙 Tokens</a>
   </div>
 
   <div class="main">
@@ -1313,7 +1314,7 @@ paintSfx();
     }
   });
   if (window.parent === window) return;
-  const MAP = { '/dashboard': 'panel', '/history': 'history' };
+  const MAP = { '/dashboard': 'panel', '/history': 'history', '/tokenomics': 'tokenomics' };
   document.querySelectorAll('a.rpg-btn[href]').forEach(a => {
     const view = MAP[a.getAttribute('href')];
     if (!view) return;
