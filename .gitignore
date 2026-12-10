@@ -6,8 +6,6 @@ sessions.json
 history.csv
 sessions-history.jsonl
 responses.jsonl
-usage-cache.json
-usage-labels.json
 
 # local-only tooling
 .verify-tmp/

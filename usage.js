@@ -430,8 +430,12 @@ function createUsageStore(opts = {}) {
   const home = os.homedir();
   const claudeDir = opts.claudeDir || path.join(home, '.claude', 'projects');
   const codexDirs = opts.codexDirs || [path.join(home, '.codex', 'sessions'), path.join(home, '.codex', 'archived_sessions')];
-  const cacheFile = opts.cacheFile || path.join(__dirname, 'usage-cache.json');
-  const labelsFile = opts.labelsFile || path.join(__dirname, 'usage-labels.json');
+  // Kept outside the app folder: the static file handler serves everything under it,
+  // and these files hold project paths and prompt snippets for all your history.
+  const dataDir = opts.dataDir || process.env.RAVENSPIRE_DATA || path.join(home, '.ravenspire');
+  const cacheFile = opts.cacheFile || path.join(dataDir, 'usage-cache.json');
+  const labelsFile = opts.labelsFile || path.join(dataDir, 'usage-labels.json');
+  const ensureDir = (f) => { try { fs.mkdirSync(path.dirname(f), { recursive: true }); } catch { /* write will report */ } };
   const concurrency = opts.concurrency || 3;
 
   let cache = { version: CACHE_VERSION, files: {} };
@@ -483,7 +487,7 @@ function createUsageStore(opts = {}) {
       await Promise.all(Array.from({ length: concurrency }, worker));
       rebuild();
       if (todo.length) {
-        try { fs.writeFileSync(cacheFile, JSON.stringify(cache)); } catch (e) { console.error('[Usage] cache write failed:', e.message); }
+        try { ensureDir(cacheFile); fs.writeFileSync(cacheFile, JSON.stringify(cache)); } catch (e) { console.error('[Usage] cache write failed:', e.message); }
       }
       scan = { ...scan, state: 'idle', lastScanAt: new Date().toISOString() };
     } catch (e) {
@@ -523,15 +527,17 @@ function createUsageStore(opts = {}) {
       projects: r.projects,
       models: modelRoll.models,
       estimates: estimates(sel, { tokenMode, minTokens }),
-      tasks: list.map((t) => ({ ...t, task: t.task.slice(0, 120) })),
+      // folder paths stay server-side; the UI only needs the project name
+      tasks: list.map(({ cwd, projectRoot, ...t }) => ({ ...t, task: t.task.slice(0, 120) })),
       taskCount: sel.length,
     };
   }
 
   function setLabel(id, type) {
     if (!TASK_TYPES.includes(type) && type !== null) return false;
+    if (!tasks.some((t) => t.id === id)) return false; // only label tasks that exist
     if (type === null) delete labels[id]; else labels[id] = type;
-    try { fs.writeFileSync(labelsFile, JSON.stringify(labels, null, 2)); } catch (e) { console.error('[Usage] label write failed:', e.message); }
+    try { ensureDir(labelsFile); fs.writeFileSync(labelsFile, JSON.stringify(labels, null, 2)); } catch (e) { console.error('[Usage] label write failed:', e.message); }
     rebuild();
     return true;
   }

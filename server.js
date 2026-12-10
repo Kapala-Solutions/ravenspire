@@ -504,8 +504,13 @@ const server = http.createServer((req, res) => {
   }
   // Override a task's auto-detected type: POST /usage/label {id, type|null}
   if (req.method === 'POST' && req.url === '/usage/label') {
+    // Same-origin only: a page on another site must not be able to write labels.
+    const origin = req.headers.origin;
+    let sameOrigin = true;
+    if (origin) { try { sameOrigin = new URL(origin).host === req.headers.host; } catch { sameOrigin = false; } }
+    if (!sameOrigin) { res.writeHead(403); res.end('{"error":"cross-origin"}'); return; }
     let body = '';
-    req.on('data', (c) => (body += c));
+    req.on('data', (c) => { body += c; if (body.length > 4096) { res.writeHead(413); res.end('{"error":"too large"}'); req.destroy(); } });
     req.on('end', () => {
       try {
         const { id, type } = JSON.parse(body);

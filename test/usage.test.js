@@ -119,9 +119,26 @@ test('store: folds subagent tokens in, groups by project, rolls up and estimates
   assert.strictEqual(store.query({}).estimates.minTokens, 50000); // default noise floor // below the noise floor
   // user label override
   const id = q.tasks.find((t) => t.project === 'Beta').id;
+  assert.ok(!store.setLabel('claude:does-not-exist', 'feature')); // unknown ids are rejected
+  assert.ok(!store.setLabel(id, 'nonsense'));
+  assert.ok(q.tasks.every((t) => !('cwd' in t) && !('projectRoot' in t))); // folder paths stay server-side
   assert.ok(store.setLabel(id, 'feature'));
   assert.strictEqual(store.query({ minTokens: 1 }).tasks.find((t) => t.id === id).type, 'feature');
   // a second store reuses the on-disk cache without re-parsing
   const again = U.createUsageStore({ claudeDir: path.join(d, 'claude'), codexDirs: [], cacheFile: path.join(d, 'c.json'), labelsFile: path.join(d, 'l.json') });
   assert.strictEqual(again.status().tasks, 2);
+});
+
+test('store keeps its cache and labels in the data dir, not the app folder', async () => {
+  const d = tmp();
+  const dataDir = path.join(d, 'data');
+  fs.mkdirSync(path.join(d, 'claude', 'p'), { recursive: true });
+  fs.writeFileSync(path.join(d, 'claude', 'p', 's.jsonl'), jl([
+    { type: 'user', timestamp: '2026-04-01T00:00:00.000Z', cwd: 'C:\w\Gamma', message: { role: 'user', content: 'add x' } },
+    asst('2026-04-01T00:01:00.000Z', 'g', 'claude-opus-4-1', [100, 100, 0, 0], 'C:\w\Gamma'),
+  ]));
+  const store = U.createUsageStore({ claudeDir: path.join(d, 'claude'), codexDirs: [], dataDir });
+  await store.refresh();
+  assert.ok(fs.existsSync(path.join(dataDir, 'usage-cache.json')));
+  assert.ok(!fs.existsSync(path.join(__dirname, '..', 'usage-cache.json')));
 });
