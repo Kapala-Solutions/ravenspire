@@ -73,6 +73,16 @@
   .stack i { display: block; height: 100%; }
   .mdot { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
 
+  /* project tags */
+  .tagcell { white-space: normal; min-width: 150px; max-width: 280px; }
+  .tag { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; letter-spacing: .3px; padding: 2px 4px 2px 8px; border-radius: 20px; margin: 1px 4px 1px 0; cursor: pointer; border: 1px solid transparent; }
+  .tag:hover { filter: brightness(1.25); }
+  .tag .x { display: inline-block; width: 15px; height: 15px; line-height: 14px; text-align: center; border-radius: 50%; opacity: .55; font-size: 13px; }
+  .tag .x:hover { opacity: 1; background: rgba(255,255,255,0.16); }
+  .tagadd { background: none; border: 1px dashed var(--border); color: var(--muted); border-radius: 20px; padding: 1px 9px; font: inherit; font-size: 11px; cursor: pointer; }
+  .tagadd:hover { color: var(--text); border-color: var(--accent); }
+  .taginput { background: var(--panel2); color: var(--text); border: 1px solid var(--accent); border-radius: 20px; padding: 2px 10px; font: inherit; font-size: 11px; width: 110px; outline: none; }
+
   /* planner */
   .planner { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px 20px; margin-bottom: 14px; display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: center; }
   .planner .pick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
@@ -96,6 +106,7 @@
 
 <div class="wrap">
   <div class="banner" id="banner"></div>
+  <datalist id="tagList"></datalist>
 
   <div class="filters">
     <div class="fgroup">Range
@@ -109,6 +120,7 @@
       </span>
     </div>
     <div class="fgroup">Tool <select id="fSource"><option value="all">Claude + Codex</option><option value="claude">Claude Code</option><option value="codex">Codex</option></select></div>
+    <div class="fgroup">Tag <select id="fTag"><option value="all">All tags</option></select></div>
     <div class="fgroup">Project <select id="fProject"><option value="all">All projects</option></select></div>
     <div class="fgroup">Model <select id="fModel"><option value="all">All models</option></select></div>
     <div class="fgroup">Ignore tasks under
@@ -119,9 +131,9 @@
   <div class="tiles" id="tiles"></div>
 
   <div class="section-head"><h2>Projects</h2><span class="count" id="projCount"></span></div>
-  <div class="hint">Grouped by project folder. Git worktrees and subfolders roll up to their main repo. Click a project to filter everything below.</div>
+  <div class="hint">Grouped by project folder. Git worktrees and subfolders roll up to their main repo. Click a project to filter everything below. Add tags (COMPANY, PERSONAL, …) with <b>+ tag</b>, then filter by tag at the top; click a tag to filter by it.</div>
   <div class="table-wrap"><table>
-    <thead><tr><th>Project</th><th class="num">Tasks</th><th class="num">Tokens</th><th class="num">Active time</th><th class="num">Est. cost</th><th>Model mix</th><th>Claude / Codex</th><th>Last active</th></tr></thead>
+    <thead><tr><th>Project</th><th>Tags</th><th class="num">Tasks</th><th class="num">Tokens</th><th class="num">Active time</th><th class="num">Est. cost</th><th>Model mix</th><th>Claude / Codex</th><th>Last active</th></tr></thead>
     <tbody id="projBody"></tbody>
   </table></div>
 
@@ -173,7 +185,7 @@
     return '#6b7488';
   }
 
-  const state = { range: 0, tokens: 'work', source: 'all', project: 'all', model: 'all', min: 50000, sort: { key: 'start', dir: -1 }, plannerProject: null, plannerType: 'all' };
+  const state = { range: 0, tokens: 'work', source: 'all', tag: 'all', project: 'all', model: 'all', min: 50000, sort: { key: 'start', dir: -1 }, plannerProject: null, plannerType: 'all' };
   let data = null, pollTimer = null;
 
   function qs() {
@@ -181,6 +193,7 @@
     if (state.range) { const d = new Date(Date.now() - state.range * 86400000); p.set('from', d.toISOString().slice(0, 10)); }
     p.set('tokens', state.tokens); p.set('minTokens', state.min);
     if (state.source !== 'all') p.set('source', state.source);
+    if (state.tag !== 'all') p.set('tag', state.tag);
     if (state.project !== 'all') p.set('project', state.project);
     if (state.model !== 'all') p.set('model', state.model);
     p.set('limit', 500);
@@ -191,7 +204,9 @@
     clearTimeout(pollTimer);
     try {
       const r = await fetch('/usage?' + qs());
-      data = await r.json();
+      const next = await r.json();
+      if (state.editingTag) { pollTimer = setTimeout(load, 2000); return; } // don't wipe a tag being typed
+      data = next;
       render();
       const scanning = data.scan && data.scan.state === 'scanning';
       pollTimer = setTimeout(load, scanning ? 2000 : 60000);
@@ -212,13 +227,14 @@
 
   function render() {
     const b = $('banner');
-    if (data.scan && data.scan.state === 'scanning') {
+    if (data.scan && data.scan.state === 'scanning' && (!data.scan.lastScanAt || data.scan.total > 50)) {
       b.className = 'banner'; b.style.display = 'block';
       b.textContent = 'Scanning your Claude Code and Codex history… ' + data.scan.done + ' / ' + data.scan.total + ' files. Numbers fill in as it goes (first run only; later runs only read what changed).';
     } else if (data.scan && data.scan.error) {
       b.className = 'banner err'; b.style.display = 'block'; b.textContent = 'Scan error: ' + data.scan.error;
     } else b.style.display = 'none';
 
+    renderTagFilter();
     setOptions($('fProject'), data.filterOptions.projects, 'All projects', state.project);
     setOptions($('fModel'), data.filterOptions.models, 'All models', state.model, shortModel);
 
@@ -240,13 +256,13 @@
     $('projBody').innerHTML = data.projects.length ? data.projects.map((p) => {
       const total = Object.values(p.models).reduce((s, m) => s + m.total, 0) || 1;
       const mix = Object.entries(p.models).sort((a, b) => b[1].total - a[1].total).map(([m, v]) => '<i style="width:' + (v.total / total * 100).toFixed(2) + '%;background:' + modelColor(m) + '" title="' + esc(m) + ' · ' + fmt(v.total) + ' (' + (v.total / total * 100).toFixed(0) + '%)"></i>').join('');
-      return '<tr class="clickable" data-project="' + esc(p.name) + '"><td><b>' + esc(p.name) + '</b></td><td class="num">' + p.tasks + '</td>'
+      return '<tr class="clickable" data-project="' + esc(p.name) + '"><td><b>' + esc(p.name) + '</b></td><td class="tagcell">' + tagCell(p) + '</td><td class="num">' + p.tasks + '</td>'
         + '<td class="num"><span class="bar" style="width:' + Math.max(2, projTok(p) / maxTok * 90) + 'px"></span>' + fmt(projTok(p)) + '</td>'
         + '<td class="num">' + dur(p.activeMs) + '</td><td class="num">' + (p.cost || p.costPartial ? money(p.cost) + (p.costPartial ? '<span class="muted" title="Some models have no price table (e.g. Codex), so this is a lower bound"> +</span>' : '') : '<span class="muted">n/a</span>') + '</td>'
         + '<td><span class="stack">' + mix + '</span></td>'
         + '<td class="muted"><span class="pill claude">' + (p.sources.claude || 0) + '</span> <span class="pill codex">' + (p.sources.codex || 0) + '</span></td>'
         + '<td class="muted">' + ago(p.last) + '</td></tr>';
-    }).join('') : '<tr><td colspan="8" class="empty">No tasks match these filters.</td></tr>';
+    }).join('') : '<tr><td colspan="9" class="empty">No tasks match these filters.</td></tr>';
 
     // Models
     const mtot = data.models.reduce((s, m) => s + (state.tokens === 'work' ? m.work : m.total), 0) || 1;
@@ -261,6 +277,48 @@
 
     renderEstimates();
     renderTasks();
+  }
+
+  // ---- project tags ----
+  function tagColor(name) {
+    let h = 0; for (const c of String(name).toLowerCase()) h = (h * 31 + c.charCodeAt(0)) % 360;
+    return 'color:hsl(' + h + ' 70% 74%);background:hsl(' + h + ' 45% 22% / .55);border-color:hsl(' + h + ' 45% 38% / .6)';
+  }
+  function tagCell(p) {
+    return (p.tags || []).map((t) => '<span class="tag" style="' + tagColor(t) + '" data-act="filter" data-tag="' + esc(t) + '" title="Filter by ' + esc(t) + '">' + esc(t)
+      + '<span class="x" data-act="rm" data-tag="' + esc(t) + '" title="Remove tag">×</span></span>').join('')
+      + '<button class="tagadd" data-act="add" title="Add a tag to ' + esc(p.name) + '">+ tag</button>';
+  }
+  function renderTagFilter() {
+    const t = data.filterOptions.tags;
+    const sel = $('fTag');
+    sel.innerHTML = '<option value="all">All tags</option>'
+      + t.list.map((x) => '<option value="' + esc(x.name) + '">' + esc(x.name) + ' (' + x.projects + ')</option>').join('')
+      + '<option value="__untagged__">Untagged (' + t.untagged + ')</option>';
+    // a tag that no longer exists falls back to "all"
+    if (state.tag !== 'all' && state.tag !== '__untagged__' && !t.list.some((x) => x.name.toLowerCase() === state.tag.toLowerCase())) state.tag = 'all';
+    sel.value = state.tag;
+    $('tagList').innerHTML = t.list.map((x) => '<option value="' + esc(x.name) + '">').join('');
+  }
+  async function saveTags(project, tags) {
+    state.editingTag = false;
+    await fetch('/usage/tags', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project, tags }) });
+    load();
+  }
+  function startAddTag(btn, project) {
+    state.editingTag = true;
+    const inp = document.createElement('input');
+    inp.className = 'taginput'; inp.maxLength = 24; inp.placeholder = 'tag name'; inp.setAttribute('list', 'tagList');
+    btn.replaceWith(inp); inp.focus();
+    const cur = (data.projects.find((p) => p.name === project) || {}).tags || [];
+    let done = false;
+    const finish = (save) => {
+      if (done) return; done = true;
+      const v = inp.value.trim();
+      if (save && v) saveTags(project, cur.concat(v)); else { state.editingTag = false; load(); }
+    };
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') finish(true); else if (e.key === 'Escape') finish(false); });
+    inp.addEventListener('blur', () => finish(true));
   }
 
   function renderEstimates() {
@@ -325,11 +383,24 @@
   }
   seg('fRange', 'range', Number); seg('fTokens', 'tokens');
   $('fSource').onchange = (e) => { state.source = e.target.value; load(); };
+  $('fTag').onchange = (e) => { state.tag = e.target.value; load(); };
   $('fProject').onchange = (e) => { state.project = e.target.value; load(); };
   $('fModel').onchange = (e) => { state.model = e.target.value; load(); };
   $('fMin').onchange = (e) => { state.min = +e.target.value; load(); };
   $('refreshBtn').onclick = load;
-  $('projBody').addEventListener('click', (e) => { const tr = e.target.closest('tr[data-project]'); if (tr) { state.project = state.project === tr.dataset.project ? 'all' : tr.dataset.project; load(); } });
+  $('projBody').addEventListener('click', (e) => {
+    const tr = e.target.closest('tr[data-project]');
+    const act = e.target.closest('[data-act]');
+    if (tr && act) { // tag controls never trigger the project-row filter
+      const project = tr.dataset.project, tag = act.dataset.tag;
+      const cur = (data.projects.find((p) => p.name === project) || {}).tags || [];
+      if (act.dataset.act === 'rm') saveTags(project, cur.filter((t) => t !== tag));
+      else if (act.dataset.act === 'filter') { state.tag = state.tag === tag ? 'all' : tag; load(); }
+      else if (act.dataset.act === 'add') startAddTag(act, project);
+      return;
+    }
+    if (e.target.closest('.tagcell')) return;
+    if (tr) { state.project = state.project === tr.dataset.project ? 'all' : tr.dataset.project; load(); } });
   $('taskHead').addEventListener('click', (e) => {
     const th = e.target.closest('th[data-k]'); if (!th) return;
     state.sort = { key: th.dataset.k, dir: state.sort.key === th.dataset.k ? -state.sort.dir : -1 };

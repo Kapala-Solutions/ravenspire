@@ -354,7 +354,21 @@ function tokenValue(tokens, tokenMode) {
   return tokenMode === 'work' ? tokens.total - tokens.cacheRead : tokens.total;
 }
 
-function filterTasks(tasks, q) {
+const UNTAGGED = '__untagged__';
+
+// Tags are free-form labels the user puts on projects (COMPANY, PERSONAL, ...).
+// Returns a cleaned list, or null if the input is not a list of strings.
+function normalizeTags(list) {
+  if (!Array.isArray(list) || list.some((x) => typeof x !== 'string')) return null;
+  const out = [];
+  for (const raw of list) {
+    const t = raw.replace(/[\u0000-\u001f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24);
+    if (t && !out.some((x) => x.toLowerCase() === t.toLowerCase())) out.push(t);
+  }
+  return out.slice(0, 8);
+}
+
+function filterTasks(tasks, q, tags) {
   const from = q.from ? Date.parse(q.from) : null;
   const to = q.to ? Date.parse(q.to) + 86400000 : null; // inclusive day
   return tasks.filter((t) => {
@@ -362,6 +376,11 @@ function filterTasks(tasks, q) {
     if (to != null && (t.start == null || t.start >= to)) return false;
     if (q.source && q.source !== 'all' && t.source !== q.source) return false;
     if (q.project && q.project !== 'all' && t.project !== q.project) return false;
+    if (q.tag && q.tag !== 'all') {
+      const pt = (tags && tags[t.project]) || [];
+      if (q.tag === UNTAGGED) { if (pt.length) return false; }
+      else if (!pt.some((x) => x.toLowerCase() === String(q.tag).toLowerCase())) return false;
+    }
     return true;
   });
 }
@@ -435,6 +454,7 @@ function createUsageStore(opts = {}) {
   const dataDir = opts.dataDir || process.env.RAVENSPIRE_DATA || path.join(home, '.ravenspire');
   const cacheFile = opts.cacheFile || path.join(dataDir, 'usage-cache.json');
   const labelsFile = opts.labelsFile || path.join(dataDir, 'usage-labels.json');
+  const tagsFile = opts.tagsFile || path.join(dataDir, 'usage-tags.json');
   const ensureDir = (f) => { try { fs.mkdirSync(path.dirname(f), { recursive: true }); } catch { /* write will report */ } };
   const concurrency = opts.concurrency || 3;
 
@@ -445,6 +465,8 @@ function createUsageStore(opts = {}) {
   } catch { /* fresh */ }
   let labels = {};
   try { labels = JSON.parse(fs.readFileSync(labelsFile, 'utf8')); } catch { /* none */ }
+  let tags = {}; // project name -> [tag]
+  try { tags = JSON.parse(fs.readFileSync(tagsFile, 'utf8')); } catch { /* none */ }
 
   let tasks = [];
   let scan = { state: 'idle', done: 0, total: 0, lastScanAt: null, error: null };
@@ -510,16 +532,18 @@ function createUsageStore(opts = {}) {
   function query(q = {}) {
     const tokenMode = q.tokens === 'work' ? 'work' : 'total';
     const minTokens = q.minTokens != null && q.minTokens !== '' ? Number(q.minTokens) : 50000;
-    let sel = filterTasks(tasks, q);
+    let sel = filterTasks(tasks, q, tags);
     const modelRoll = rollup(sel, tokenMode); // model table ignores the model filter
     if (q.model && q.model !== 'all') sel = sel.filter((t) => t.primaryModel === q.model);
     const r = rollup(sel, tokenMode);
+    for (const p of r.projects) p.tags = tags[p.name] || [];
     const list = sel.slice().sort((a, b) => (b.start || 0) - (a.start || 0)).slice(0, Math.min(Number(q.limit) || 300, 2000));
     return {
       scan: { ...scan },
       tokenMode,
       filterOptions: {
         projects: [...new Set(tasks.map((t) => t.project))].sort((a, b) => a.localeCompare(b)),
+        tags: tagCounts(),
         models: [...new Set(tasks.flatMap((t) => Object.keys(t.models)))].sort(),
         types: TASK_TYPES,
       },
@@ -533,6 +557,30 @@ function createUsageStore(opts = {}) {
     };
   }
 
+  // [{ name, projects }] over every project that has tasks, plus how many are untagged.
+  function tagCounts() {
+    const names = [...new Set(tasks.map((t) => t.project))];
+    const counts = new Map();
+    let untagged = 0;
+    for (const n of names) {
+      const pt = tags[n] || [];
+      if (!pt.length) untagged++;
+      for (const t of pt) { const k = t.toLowerCase(); const c = counts.get(k) || { name: t, projects: 0 }; c.projects++; counts.set(k, c); }
+    }
+    return { list: [...counts.values()].sort((a, b) => a.name.localeCompare(b.name)), untagged };
+  }
+
+  function setTags(project, list) {
+    const clean = normalizeTags(list);
+    if (!clean || typeof project !== 'string' || !tasks.some((t) => t.project === project)) return false;
+    // reuse the casing already in use for a tag so COMPANY and company don't split
+    const known = new Map(Object.values(tags).flat().map((t) => [t.toLowerCase(), t]));
+    const cased = clean.map((t) => known.get(t.toLowerCase()) || t);
+    if (cased.length) tags[project] = cased; else delete tags[project];
+    try { ensureDir(tagsFile); fs.writeFileSync(tagsFile, JSON.stringify(tags, null, 2)); } catch (e) { console.error('[Usage] tag write failed:', e.message); }
+    return true;
+  }
+
   function setLabel(id, type) {
     if (!TASK_TYPES.includes(type) && type !== null) return false;
     if (!tasks.some((t) => t.id === id)) return false; // only label tasks that exist
@@ -542,10 +590,10 @@ function createUsageStore(opts = {}) {
     return true;
   }
 
-  return { refresh, refreshIfStale, query, setLabel, status: () => ({ ...scan, tasks: tasks.length }), _tasks: () => tasks };
+  return { refresh, refreshIfStale, query, setLabel, setTags, status: () => ({ ...scan, tasks: tasks.length }), _tasks: () => tasks };
 }
 
 module.exports = {
-  createUsageStore, resolveProject, classify, buildTasks, estimates, rollup, stats, filterTasks,
+  createUsageStore, resolveProject, classify, normalizeTags, UNTAGGED, buildTasks, estimates, rollup, stats, filterTasks,
   parseClaudeFile, parseCodexFile, TASK_TYPES,
 };

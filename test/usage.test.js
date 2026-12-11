@@ -142,3 +142,42 @@ test('store keeps its cache and labels in the data dir, not the app folder', asy
   assert.ok(fs.existsSync(path.join(dataDir, 'usage-cache.json')));
   assert.ok(!fs.existsSync(path.join(__dirname, '..', 'usage-cache.json')));
 });
+
+test('project tags: normalize, persist, filter, untagged, shared casing', async () => {
+  const d = tmp();
+  const proj = path.join(d, 'claude', 'p');
+  fs.mkdirSync(proj, { recursive: true });
+  const mk = (file, cwd, id) => fs.writeFileSync(path.join(proj, file), jl([
+    { type: 'user', timestamp: '2026-05-01T00:00:00.000Z', cwd, message: { role: 'user', content: 'add thing' } },
+    asst('2026-05-01T00:01:00.000Z', id, 'claude-opus-4-1', [1000, 1000, 0, 0], cwd),
+  ]));
+  mk('a.jsonl', 'C:\\w\\Acme', 'a'); mk('b.jsonl', 'C:\\w\\Hobby', 'b'); mk('c.jsonl', 'C:\\w\\Other', 'c');
+  const opts = { claudeDir: path.join(d, 'claude'), codexDirs: [], dataDir: path.join(d, 'data') };
+  const store = U.createUsageStore(opts);
+  await store.refresh();
+
+  assert.ok(!store.setTags('NoSuchProject', ['X'])); // only real projects
+  assert.ok(!store.setTags('Acme', 'COMPANY'));      // must be a list
+  assert.ok(!store.setTags('Acme', [1]));
+  assert.ok(store.setTags('Acme', ['  COMPANY ', 'company', 'CLIENT']));
+  assert.ok(store.setTags('Hobby', ['personal']));
+  assert.ok(store.setTags('Other', ['Company'])); // reuses the casing already in use
+  const q = store.query({ minTokens: 1 });
+  assert.deepStrictEqual(q.projects.find((p) => p.name === 'Acme').tags, ['COMPANY', 'CLIENT']);
+  assert.deepStrictEqual(q.projects.find((p) => p.name === 'Other').tags, ['COMPANY']);
+  assert.deepStrictEqual(q.filterOptions.tags.list.map((t) => [t.name, t.projects]), [['CLIENT', 1], ['COMPANY', 2], ['personal', 1]]);
+
+  const names = (qq) => store.query({ minTokens: 1, ...qq }).projects.map((p) => p.name).sort();
+  assert.deepStrictEqual(names({ tag: 'COMPANY' }), ['Acme', 'Other']);
+  assert.deepStrictEqual(names({ tag: 'company' }), ['Acme', 'Other']); // case-insensitive match
+  assert.deepStrictEqual(names({ tag: 'personal' }), ['Hobby']);
+  assert.strictEqual(store.query({ minTokens: 1, tag: 'COMPANY' }).taskCount, 2); // tiles/estimates follow the filter
+  assert.ok(store.setTags('Other', []));
+  assert.deepStrictEqual(names({ tag: U.UNTAGGED }), ['Other']);
+  assert.strictEqual(store.query({}).filterOptions.tags.untagged, 1);
+
+  // persisted: a fresh store sees the same tags
+  const again = U.createUsageStore(opts);
+  assert.deepStrictEqual(again.query({ minTokens: 1, tag: 'personal' }).projects.map((p) => p.name), ['Hobby']);
+  assert.ok(fs.existsSync(path.join(d, 'data', 'usage-tags.json')));
+});

@@ -502,9 +502,9 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify(usageStore.query(q)));
     return;
   }
-  // Override a task's auto-detected type: POST /usage/label {id, type|null}
-  if (req.method === 'POST' && req.url === '/usage/label') {
-    // Same-origin only: a page on another site must not be able to write labels.
+  // Small JSON writes for the Tokenomics view. Same-origin only (a page on another
+  // site must not be able to write), 4 KB body cap, and the store validates the target.
+  const usagePost = (handler) => {
     const origin = req.headers.origin;
     let sameOrigin = true;
     if (origin) { try { sameOrigin = new URL(origin).host === req.headers.host; } catch { sameOrigin = false; } }
@@ -513,12 +513,20 @@ const server = http.createServer((req, res) => {
     req.on('data', (c) => { body += c; if (body.length > 4096) { res.writeHead(413); res.end('{"error":"too large"}'); req.destroy(); } });
     req.on('end', () => {
       try {
-        const { id, type } = JSON.parse(body);
-        const ok = typeof id === 'string' && usageStore.setLabel(id, type == null ? null : type);
+        const ok = !!handler(JSON.parse(body));
         res.writeHead(ok ? 200 : 400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok }));
       } catch { res.writeHead(400); res.end('{"error":"bad json"}'); }
     });
+  };
+  // Override a task's auto-detected type: POST /usage/label {id, type|null}
+  if (req.method === 'POST' && req.url === '/usage/label') {
+    usagePost(({ id, type }) => typeof id === 'string' && usageStore.setLabel(id, type == null ? null : type));
+    return;
+  }
+  // Tag a project (COMPANY, PERSONAL, ...): POST /usage/tags {project, tags:[...]}
+  if (req.method === 'POST' && req.url === '/usage/tags') {
+    usagePost(({ project, tags }) => usageStore.setTags(project, tags));
     return;
   }
 
