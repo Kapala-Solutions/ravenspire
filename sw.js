@@ -3,7 +3,7 @@
 //   - Dynamic data (/sessions, /event, /history, /roles, /status, WebSocket): never cached.
 //   - App shell (HTML): network-first, fall back to cache when the server is down.
 //   - Static assets (icons, manifest, scripts): cache-first, refreshed in the background.
-const CACHE = 'ravenspire-v2';
+const CACHE = 'ravenspire-v3';
 const SHELL = [
   '/', '/dashboard', '/history', '/tokenomics', '/rpg',
   '/manifest.webmanifest',
