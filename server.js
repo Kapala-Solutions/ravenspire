@@ -10,6 +10,7 @@ const { describeActivity } = require('./activity');
 const roles = require('./roles');
 const { startDesktopWatcher } = require('./desktop-watcher');
 const { createUsageStore } = require('./usage');
+const { openHqStore, CSV_HEADER } = require('./hqstore');
 
 // Assign a persona whose name isn't already used by another live session.
 function assignPersona(id) {
@@ -47,14 +48,11 @@ function saveConfig() {
 }
 
 const PORT = process.env.PORT || CONFIG.port || 3456;
-const STATE_FILE = path.join(__dirname, 'sessions.json');
-const HISTORY_FILE = path.join(__dirname, 'history.csv');
-const HISTORY_HEADER = 'timestamp,sessions,active,waiting,tokens,api_cost_usd,labor_cost_usd\n';
-// Durable per-session archive (JSON Lines). Every finished/cleared session is
-// appended here so its stats survive after the live card is removed.
-const SESSION_HISTORY_FILE = path.join(__dirname, 'sessions-history.jsonl');
-// Durable wait->response log (JSON Lines): one row per resolved "needs you" alert.
-const RESPONSES_FILE = path.join(__dirname, 'responses.jsonl');
+// Durable state (live sessions, per-session archive, wait->response log, metrics
+// time series) lives in ~/.ravenspire/ravenspire.db — see hqstore.js. Flat files
+// from older versions (sessions.json, history.csv, sessions-history.jsonl,
+// responses.jsonl) are imported once on first start and left as a backup.
+const hq = openHqStore();
 
 // ---------------------------------------------------------------------------
 // Session store (authoritative). Map: sessionId -> session object.
@@ -64,11 +62,10 @@ const clients = new Set();
 
 function loadState() {
   try {
-    const data = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
-    for (const s of data) sessions.set(s.sessionId, s);
+    for (const s of hq.loadSessions()) sessions.set(s.sessionId, s);
     console.log(`[State] Loaded ${sessions.size} session(s) from disk`);
-  } catch {
-    // no state file yet
+  } catch (e) {
+    console.error('[State] load failed:', e.message);
   }
 }
 
@@ -78,14 +75,14 @@ function saveState() {
   saveTimer = setTimeout(() => {
     saveTimer = null;
     try {
-      fs.writeFileSync(STATE_FILE, JSON.stringify([...sessions.values()], null, 2));
+      hq.saveSessions(sessions);
     } catch (e) {
       console.error('[State] save failed:', e.message);
     }
   }, 500);
 }
 
-// Append an aggregate metrics snapshot to history.csv (append-only time series).
+// Record an aggregate metrics snapshot (append-only time series, served as /history.csv).
 function appendHistory(reason) {
   if (sessions.size === 0) return;
   let tokens = 0, cost = 0, labor = 0, active = 0, waiting = 0;
@@ -96,13 +93,8 @@ function appendHistory(reason) {
     if (['working', 'thinking', 'starting'].includes(s.state)) active++;
     if (s.needsAttention) waiting++;
   }
-  const row = [
-    new Date().toISOString(), sessions.size, active, waiting,
-    tokens, cost.toFixed(4), labor.toFixed(2),
-  ].join(',') + '\n';
   try {
-    if (!fs.existsSync(HISTORY_FILE)) fs.writeFileSync(HISTORY_FILE, HISTORY_HEADER);
-    fs.appendFileSync(HISTORY_FILE, row);
+    hq.addMetric({ ts: new Date().toISOString(), sessions: sessions.size, active, waiting, tokens, apiCost: cost, laborCost: labor });
   } catch (e) {
     console.error('[History] write failed:', e.message);
   }
@@ -177,7 +169,7 @@ function recordResponse(s, via) {
     waitedMs,
     via,
   };
-  try { fs.appendFileSync(RESPONSES_FILE, JSON.stringify(rec) + '\n'); } catch (e) { console.error('[Responses] write failed:', e.message); }
+  try { hq.addResponse(rec); } catch (e) { console.error('[Responses] write failed:', e.message); }
   recentResponses.unshift(rec);
   if (recentResponses.length > 200) recentResponses.pop();
 }
@@ -209,15 +201,15 @@ function sessionSnapshot(s) {
   };
 }
 
-// Append a durable snapshot of a single session to sessions-history.jsonl.
-// Idempotent per session via the `archived` flag (persisted in sessions.json),
+// Store a durable snapshot of a single session in the session archive.
+// Idempotent per session via the `archived` flag (persisted with the live session),
 // so a session that ends and is later cleared is only written once.
 function archiveSession(s, reason) {
   if (!s || s.archived) return;
   s.archived = true;
   const rec = { ...sessionSnapshot(s), archivedAt: new Date().toISOString(), endReason: reason };
   try {
-    fs.appendFileSync(SESSION_HISTORY_FILE, JSON.stringify(rec) + '\n');
+    hq.archiveSession(rec);
   } catch (e) {
     console.error('[History] session archive failed:', e.message);
   }
@@ -601,20 +593,13 @@ const server = http.createServer((req, res) => {
   // live sessions, deduped by sessionId, newest first. Live sessions appear
   // immediately (marked live:true); once they end/clear the archive row wins.
   if (req.url.split('?')[0] === '/history/sessions') {
-    fs.readFile(SESSION_HISTORY_FILE, 'utf8', (err, data) => {
+    {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       const byId = new Map();
       // 1) durable archive (finished sessions)
-      if (!err) {
-        for (const line of data.split('\n')) {
-          if (!line.trim()) continue;
-          try {
-            const r = JSON.parse(line);
-            const prev = byId.get(r.sessionId);
-            if (!prev || new Date(r.archivedAt) >= new Date(prev.archivedAt)) byId.set(r.sessionId, { ...r, live: false });
-          } catch { /* skip malformed line */ }
-        }
-      }
+      try {
+        for (const r of hq.listArchive()) byId.set(r.sessionId, { ...r, live: false });
+      } catch (e) { console.error('[History] archive read failed:', e.message); }
       // 2) live/in-memory sessions not yet archived
       for (const s of sessions.values()) {
         if (s.archived || byId.has(s.sessionId)) continue;
@@ -628,16 +613,14 @@ const server = http.createServer((req, res) => {
       }
       const arr = [...byId.values()].sort((a, b) => new Date(b.archivedAt) - new Date(a.archivedAt));
       res.end(JSON.stringify(arr));
-    });
+    }
     return;
   }
 
   // Aggregate time-series (raw CSV). Note: the `/history` page is served as HTML below.
   if (req.url === '/history.csv') {
-    fs.readFile(HISTORY_FILE, (err, content) => {
-      res.writeHead(200, { 'Content-Type': 'text/csv' });
-      res.end(err ? HISTORY_HEADER : content);
-    });
+    res.writeHead(200, { 'Content-Type': 'text/csv' });
+    try { res.end(hq.historyCsv()); } catch (e) { console.error('[History] csv failed:', e.message); res.end(CSV_HEADER); }
     return;
   }
 
@@ -752,17 +735,8 @@ const server = http.createServer((req, res) => {
 
   // Wait->response analytics: durable log rows, newest first (last 1000)
   if (req.url === '/responses') {
-    fs.readFile(RESPONSES_FILE, 'utf8', (err, data) => {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      if (err) return res.end('[]');
-      const rows = [];
-      const lines = data.split('\n');
-      for (let i = lines.length - 1; i >= 0 && rows.length < 1000; i--) {
-        if (!lines[i].trim()) continue;
-        try { rows.push(JSON.parse(lines[i])); } catch { /* skip malformed */ }
-      }
-      res.end(JSON.stringify(rows));
-    });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    try { res.end(JSON.stringify(hq.recentResponses(1000))); } catch (e) { console.error('[Responses] read failed:', e.message); res.end('[]'); }
     return;
   }
 

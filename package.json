@@ -8,7 +8,7 @@
     "setup": "node setup-hooks.js",
     "setup:codex": "node setup-hooks-codex.js",
     "icons": "node generate-icons.js",
-    "test": "node --test test/usage.test.js",
+    "test": "node --test test/usage.test.js test/hqstore.test.js",
     "demo:record": "node scripts/record-demo.cjs"
   },
   "keywords": ["claude", "claude-code", "codex", "openai-codex", "agents", "dashboard", "rpg", "visualization", "monitoring", "pixel-art"],

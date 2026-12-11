@@ -107,7 +107,7 @@ OpenAI Codex hooks ─┤       server.js (:3456)  ──▶  WebSocket  ──�
 (send-event.ps1)    ├──▶        · session store & personas
 Claude Desktop      │           · transcript parsing (tokens, cost, model, last message)
 main.log watcher   ─┘           · roles → labor value  · response-time log
-(desktop-watcher.js)            · history.csv · sessions-history.jsonl · responses.jsonl
+(desktop-watcher.js)            · SQLite store: ~/.ravenspire/ravenspire.db (sessions, archive, responses, metrics)
                                 · native toasts (notify.ps1) + ntfy/Telegram/webhook push
 ```
 

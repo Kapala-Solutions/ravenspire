@@ -20,11 +20,11 @@ The recorder makes real HTTP calls that write session state, so run it against a
 **isolated** copy of the app on port 3499, not your live server on 3456:
 
 ```bash
-# 1. isolated copy so demo data never touches your real sessions.json/history
+# 1. isolated copy so demo data never touches your real database in ~/.ravenspire
 tmp=$(mktemp -d)
 cp *.js *.html *.webmanifest *.svg "$tmp"/
 printf '{ "port":3499, "watchDesktop":false, "notify":{"toast":false} }' > "$tmp/config.json"
-( cd "$tmp" && PORT=3499 NODE_PATH="$PWD/node_modules" node server.js ) &
+( cd "$tmp" && PORT=3499 RAVENSPIRE_DATA="$tmp/data" NODE_PATH="$PWD/node_modules" node server.js ) &  # RAVENSPIRE_DATA keeps the demo out of your real ~/.ravenspire database
 
 # 2. seed synthetic sessions + history
 node scripts/seed-demo.js
