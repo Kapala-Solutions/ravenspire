@@ -106,7 +106,7 @@ test('store: folds subagent tokens in, groups by project, rolls up and estimates
     { type: 'user', timestamp: '2026-03-02T00:00:00.000Z', cwd: 'C:\\w\\Beta', message: { role: 'user', content: 'fix crash' } },
     asst('2026-03-02T00:01:00.000Z', 'c', 'claude-sonnet-4-5', [2000, 2000, 0, 0], 'C:\\w\\Beta'),
   ]));
-  const store = U.createUsageStore({ claudeDir: path.join(d, 'claude'), codexDirs: [], cacheFile: path.join(d, 'c.json'), labelsFile: path.join(d, 'l.json') });
+  const store = U.createUsageStore({ claudeDir: path.join(d, 'claude'), codexDirs: [], dbFile: path.join(d, 'u.db') });
   await store.refresh();
   const q = store.query({ minTokens: 1 });
   assert.strictEqual(q.taskCount, 2);
@@ -125,7 +125,7 @@ test('store: folds subagent tokens in, groups by project, rolls up and estimates
   assert.ok(store.setLabel(id, 'feature'));
   assert.strictEqual(store.query({ minTokens: 1 }).tasks.find((t) => t.id === id).type, 'feature');
   // a second store reuses the on-disk cache without re-parsing
-  const again = U.createUsageStore({ claudeDir: path.join(d, 'claude'), codexDirs: [], cacheFile: path.join(d, 'c.json'), labelsFile: path.join(d, 'l.json') });
+  const again = U.createUsageStore({ claudeDir: path.join(d, 'claude'), codexDirs: [], dbFile: path.join(d, 'u.db') });
   assert.strictEqual(again.status().tasks, 2);
 });
 
@@ -139,7 +139,7 @@ test('store keeps its cache and labels in the data dir, not the app folder', asy
   ]));
   const store = U.createUsageStore({ claudeDir: path.join(d, 'claude'), codexDirs: [], dataDir });
   await store.refresh();
-  assert.ok(fs.existsSync(path.join(dataDir, 'usage-cache.json')));
+  assert.ok(fs.existsSync(path.join(dataDir, 'ravenspire.db')));
   assert.ok(!fs.existsSync(path.join(__dirname, '..', 'usage-cache.json')));
 });
 
@@ -179,5 +179,58 @@ test('project tags: normalize, persist, filter, untagged, shared casing', async 
   // persisted: a fresh store sees the same tags
   const again = U.createUsageStore(opts);
   assert.deepStrictEqual(again.query({ minTokens: 1, tag: 'personal' }).projects.map((p) => p.name), ['Hobby']);
-  assert.ok(fs.existsSync(path.join(d, 'data', 'usage-tags.json')));
+  assert.ok(fs.existsSync(path.join(d, 'data', 'ravenspire.db')));
+});
+
+test('sqlite: sessions stay after their transcript is deleted, and survive a restart', async () => {
+  const d = tmp();
+  const proj = path.join(d, 'claude', 'enc-x');
+  fs.mkdirSync(proj, { recursive: true });
+  const f = path.join(proj, 's1.jsonl');
+  fs.writeFileSync(f, jl([
+    { type: 'user', timestamp: '2026-05-01T00:00:00.000Z', cwd: 'C:\\w\\Keep', message: { role: 'user', content: 'add thing' } },
+    asst('2026-05-01T00:01:00.000Z', 'k', 'claude-opus-4-1', [700, 300, 0, 0], 'C:\\w\\Keep'),
+  ]));
+  const opts = { claudeDir: path.join(d, 'claude'), codexDirs: [], dbFile: path.join(d, 'u.db') };
+  const a = U.createUsageStore(opts);
+  await a.refresh();
+  assert.strictEqual(a.query({ minTokens: 1 }).totals.tokens.total, 1000);
+  a.close();
+  fs.unlinkSync(f); // Claude cleaned up the transcript
+  const b = U.createUsageStore(opts);
+  await b.refresh();
+  assert.strictEqual(b.query({ minTokens: 1 }).totals.tokens.total, 1000); // still counted
+  assert.strictEqual(b.status().archived, 1);
+  assert.deepStrictEqual(Object.keys(b.query({ minTokens: 1 }).tasks[0].models), ['claude-opus-4-1']);
+  b.close();
+});
+
+test('sqlite: one-time import of the old JSON cache, labels and tags', async () => {
+  const d = tmp();
+  const proj = path.join(d, 'claude', 'enc-y');
+  fs.mkdirSync(proj, { recursive: true });
+  const f = path.join(proj, 's2.jsonl');
+  fs.writeFileSync(f, jl([
+    { type: 'user', timestamp: '2026-05-02T00:00:00.000Z', cwd: 'C:\\w\\Old', message: { role: 'user', content: 'tidy' } },
+    asst('2026-05-02T00:01:00.000Z', 'o', 'claude-opus-4-1', [10, 10, 0, 0], 'C:\\w\\Old'),
+  ]));
+  // a legacy cache entry for a transcript that no longer exists on disk
+  const gone = path.join(d, 'claude', 'enc-y', 'gone.jsonl');
+  const rec = { source: 'claude', sessionId: 'gone', sub: false, cwd: 'C:\\w\\Old', start: 1, end: 2, activeMs: 1, firstPrompt: 'old work', messages: 1,
+    byModel: { 'claude-opus-4-1': { input: 5000, output: 0, cacheCreation: 0, cacheRead: 0, reasoning: 0 } } };
+  fs.writeFileSync(path.join(d, 'c.json'), JSON.stringify({ version: 2, files: { [gone]: { mtimeMs: 1, size: 1, rec } } }));
+  fs.writeFileSync(path.join(d, 'l.json'), JSON.stringify({ 'claude:gone': 'bug' }));
+  fs.writeFileSync(path.join(d, 't.json'), JSON.stringify({ Old: ['LEGACY'] }));
+  const opts = { claudeDir: path.join(d, 'claude'), codexDirs: [], dbFile: path.join(d, 'u.db'), cacheFile: path.join(d, 'c.json'), labelsFile: path.join(d, 'l.json'), tagsFile: path.join(d, 't.json') };
+  const s = U.createUsageStore(opts);
+  await s.refresh();
+  const q = s.query({ minTokens: 1 });
+  assert.strictEqual(q.taskCount, 2);
+  assert.strictEqual(q.tasks.find((t) => t.id === 'claude:gone').type, 'bug');
+  assert.deepStrictEqual(q.projects.find((p) => p.name === 'Old').tags, ['LEGACY']);
+  s.close();
+  fs.writeFileSync(path.join(d, 'l.json'), '{}'); // a second open must not re-import
+  const s2 = U.createUsageStore(opts);
+  assert.strictEqual(s2.query({ minTokens: 1 }).tasks.find((t) => t.id === 'claude:gone').type, 'bug');
+  s2.close();
 });

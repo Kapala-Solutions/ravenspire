@@ -6,13 +6,16 @@
 // time and cost, grouped by project folder, then rolled up and turned into
 // planning estimates (median / average / P80 per project and task type).
 //
-// Files are parsed incrementally and cached by (path, mtime, size) in
-// usage-cache.json, so only new or changed transcripts are re-read.
+// Files are parsed incrementally and keyed by (path, mtime, size) in a local
+// SQLite database (~/.ravenspire/ravenspire.db), so only new or changed
+// transcripts are re-read, and sessions stay in the history after their source
+// transcript is deleted.
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const readline = require('readline');
+const { DatabaseSync } = require('node:sqlite'); // built in from Node 22.5 (no flag from 22.13)
 const { extractPromptText, estimateCost } = require('./transcript');
 
 const CACHE_VERSION = 2;
@@ -450,31 +453,115 @@ function createUsageStore(opts = {}) {
   const claudeDir = opts.claudeDir || path.join(home, '.claude', 'projects');
   const codexDirs = opts.codexDirs || [path.join(home, '.codex', 'sessions'), path.join(home, '.codex', 'archived_sessions')];
   // Kept outside the app folder: the static file handler serves everything under it,
-  // and these files hold project paths and prompt snippets for all your history.
+  // and this data holds project paths and prompt snippets for all your history.
   const dataDir = opts.dataDir || process.env.RAVENSPIRE_DATA || path.join(home, '.ravenspire');
-  const cacheFile = opts.cacheFile || path.join(dataDir, 'usage-cache.json');
-  const labelsFile = opts.labelsFile || path.join(dataDir, 'usage-labels.json');
-  const tagsFile = opts.tagsFile || path.join(dataDir, 'usage-tags.json');
-  const ensureDir = (f) => { try { fs.mkdirSync(path.dirname(f), { recursive: true }); } catch { /* write will report */ } };
+  const dbFile = opts.dbFile || path.join(dataDir, 'ravenspire.db');
+  // Pre-SQLite flat files: imported once, then left in place as a backup.
+  const legacyDir = path.dirname(dbFile);
+  const legacy = {
+    cache: opts.cacheFile || path.join(legacyDir, 'usage-cache.json'),
+    labels: opts.labelsFile || path.join(legacyDir, 'usage-labels.json'),
+    tags: opts.tagsFile || path.join(legacyDir, 'usage-tags.json'),
+  };
   const concurrency = opts.concurrency || 3;
 
-  let cache = { version: CACHE_VERSION, files: {} };
-  try {
-    const c = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
-    if (c.version === CACHE_VERSION) cache = c;
-  } catch { /* fresh */ }
-  let labels = {};
-  try { labels = JSON.parse(fs.readFileSync(labelsFile, 'utf8')); } catch { /* none */ }
-  let tags = {}; // project name -> [tag]
-  try { tags = JSON.parse(fs.readFileSync(tagsFile, 'utf8')); } catch { /* none */ }
+  try { fs.mkdirSync(path.dirname(dbFile), { recursive: true }); } catch { /* open will report */ }
+  const db = new DatabaseSync(dbFile);
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+    CREATE TABLE IF NOT EXISTS files (
+      path TEXT PRIMARY KEY, mtime_ms REAL NOT NULL, size INTEGER NOT NULL,
+      present INTEGER NOT NULL DEFAULT 1,      -- 0 once the transcript is gone; the row is kept
+      error TEXT,                              -- set when parsing failed (no usable record)
+      source TEXT, session_id TEXT, sub INTEGER, cwd TEXT,
+      start_ms REAL, end_ms REAL, active_ms REAL, first_prompt TEXT, messages INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS file_models (
+      path TEXT NOT NULL REFERENCES files(path) ON DELETE CASCADE, model TEXT NOT NULL,
+      input INTEGER NOT NULL, output INTEGER NOT NULL, cache_creation INTEGER NOT NULL,
+      cache_read INTEGER NOT NULL, reasoning INTEGER NOT NULL,
+      PRIMARY KEY (path, model)
+    );
+    CREATE TABLE IF NOT EXISTS labels (task_id TEXT PRIMARY KEY, type TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS project_tags (
+      project TEXT NOT NULL, tag TEXT NOT NULL, pos INTEGER NOT NULL, PRIMARY KEY (project, tag)
+    );
+  `);
+  db.exec('PRAGMA foreign_keys = ON;');
+
+  const tx = (fn) => {
+    db.exec('BEGIN');
+    try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { try { db.exec('ROLLBACK'); } catch { /* already gone */ } throw e; }
+  };
+  const getMeta = (k) => { const r = db.prepare('SELECT value FROM meta WHERE key = ?').get(k); return r ? r.value : null; };
+  const setMeta = (k, v) => db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, String(v));
+
+  const stmts = {
+    upsertFile: db.prepare(`INSERT INTO files (path, mtime_ms, size, present, error, source, session_id, sub, cwd, start_ms, end_ms, active_ms, first_prompt, messages)
+      VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(path) DO UPDATE SET mtime_ms = excluded.mtime_ms, size = excluded.size, present = 1, error = excluded.error, source = excluded.source,
+        session_id = excluded.session_id, sub = excluded.sub, cwd = excluded.cwd, start_ms = excluded.start_ms, end_ms = excluded.end_ms,
+        active_ms = excluded.active_ms, first_prompt = excluded.first_prompt, messages = excluded.messages`),
+    delModels: db.prepare('DELETE FROM file_models WHERE path = ?'),
+    addModel: db.prepare('INSERT INTO file_models (path, model, input, output, cache_creation, cache_read, reasoning) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+    setPresent: db.prepare('UPDATE files SET present = ? WHERE path = ?'),
+  };
+
+  function saveFile(file, mtimeMs, size, rec, error) {
+    stmts.upsertFile.run(file, mtimeMs, size, error || null,
+      rec ? rec.source : null, rec ? rec.sessionId : null, rec ? (rec.sub ? 1 : 0) : null, rec ? rec.cwd : null,
+      rec ? rec.start : null, rec ? rec.end : null, rec ? rec.activeMs : null, rec ? rec.firstPrompt : null, rec ? rec.messages : null);
+    stmts.delModels.run(file);
+    if (rec) for (const [m, b] of Object.entries(rec.byModel)) stmts.addModel.run(file, m, b.input || 0, b.output || 0, b.cacheCreation || 0, b.cacheRead || 0, b.reasoning || 0);
+  }
+
+  // One-time import of the JSON files this store used before SQLite. Originals are not touched.
+  if (!getMeta('imported_json')) {
+    const read = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+    tx(() => {
+      const c = read(legacy.cache);
+      if (c && c.files) for (const [p, e] of Object.entries(c.files)) saveFile(p, e.mtimeMs, e.size, e.rec || null, e.error);
+      const l = read(legacy.labels) || {};
+      for (const [id, type] of Object.entries(l)) if (TASK_TYPES.includes(type)) db.prepare('INSERT OR REPLACE INTO labels (task_id, type) VALUES (?, ?)').run(id, type);
+      const t = read(legacy.tags) || {};
+      for (const [proj, list] of Object.entries(t)) (normalizeTags(list) || []).forEach((tag, i) => db.prepare('INSERT OR IGNORE INTO project_tags (project, tag, pos) VALUES (?, ?, ?)').run(proj, tag, i));
+      // a cache written by an older parser stays usable but gets re-parsed where the file still exists
+      setMeta('parser_version', c && c.version != null ? c.version : CACHE_VERSION);
+      setMeta('imported_json', new Date().toISOString());
+    });
+  }
+
+  // In-memory mirror of the database; every change below is written through in a transaction.
+  const recs = new Map();   // path -> rec (files that parsed)
+  const sigs = new Map();   // path -> { mtimeMs, size, present }
+  const stale = String(getMeta('parser_version')) !== String(CACHE_VERSION); // re-parse what still exists
+  {
+    const models = new Map();
+    for (const m of db.prepare('SELECT * FROM file_models').all()) {
+      let o = models.get(m.path); if (!o) models.set(m.path, o = {});
+      o[m.model] = { input: m.input, output: m.output, cacheCreation: m.cache_creation, cacheRead: m.cache_read, reasoning: m.reasoning };
+    }
+    for (const r of db.prepare('SELECT * FROM files').all()) {
+      sigs.set(r.path, { mtimeMs: stale ? -1 : r.mtime_ms, size: r.size, present: !!r.present });
+      if (r.source) {
+        recs.set(r.path, {
+          source: r.source, sessionId: r.session_id, sub: !!r.sub, cwd: r.cwd, start: r.start_ms, end: r.end_ms,
+          activeMs: r.active_ms, firstPrompt: r.first_prompt, messages: r.messages, byModel: models.get(r.path) || {},
+        });
+      }
+    }
+  }
+  const labels = {};
+  for (const r of db.prepare('SELECT task_id, type FROM labels').all()) labels[r.task_id] = r.type;
+  const tags = {}; // project name -> [tag]
+  for (const r of db.prepare('SELECT project, tag FROM project_tags ORDER BY project, pos').all()) (tags[r.project] || (tags[r.project] = [])).push(r.tag);
 
   let tasks = [];
   let scan = { state: 'idle', done: 0, total: 0, lastScanAt: null, error: null };
   let running = null;
 
-  function rebuild() {
-    tasks = buildTasks(Object.values(cache.files).filter((f) => f.rec).map((f) => f.rec), labels);
-  }
+  function rebuild() { tasks = buildTasks([...recs.values()], labels); }
   rebuild();
 
   async function doRefresh() {
@@ -487,30 +574,45 @@ function createUsageStore(opts = {}) {
         let st;
         try { st = await fs.promises.stat(f.file); } catch { continue; }
         alive.add(f.file);
-        const c = cache.files[f.file];
+        const c = sigs.get(f.file);
         if (!c || c.mtimeMs !== st.mtimeMs || c.size !== st.size) todo.push({ ...f, mtimeMs: st.mtimeMs, size: st.size });
       }
-      for (const k of Object.keys(cache.files)) if (!alive.has(k)) delete cache.files[k];
+      // Transcripts that vanished keep their rows: that history is the point of storing it.
+      tx(() => {
+        for (const [p, s] of sigs) {
+          const here = alive.has(p);
+          if (here !== s.present) { stmts.setPresent.run(here ? 1 : 0, p); s.present = here; }
+        }
+      });
       scan.total = todo.length;
       let i = 0;
+      let batch = [];
+      const flush = () => {
+        if (!batch.length) return;
+        const b = batch; batch = [];
+        try {
+          tx(() => { for (const x of b) saveFile(x.file, x.mtimeMs, x.size, x.rec, x.error); });
+        } catch (e) { console.error('[Usage] db write failed:', e.message); return; }
+        for (const x of b) {
+          sigs.set(x.file, { mtimeMs: x.mtimeMs, size: x.size, present: true });
+          if (x.rec) recs.set(x.file, x.rec); else recs.delete(x.file);
+        }
+      };
       const worker = async () => {
         while (i < todo.length) {
           const f = todo[i++];
-          try {
-            const rec = f.kind === 'claude' ? await parseClaudeFile(f.file, f.sessionId, f.sub) : await parseCodexFile(f.file);
-            cache.files[f.file] = { mtimeMs: f.mtimeMs, size: f.size, rec };
-          } catch (e) {
-            cache.files[f.file] = { mtimeMs: f.mtimeMs, size: f.size, rec: null, error: String(e.message || e) };
-          }
+          let rec = null, error = null;
+          try { rec = f.kind === 'claude' ? await parseClaudeFile(f.file, f.sessionId, f.sub) : await parseCodexFile(f.file); } catch (e) { error = String(e.message || e); }
+          batch.push({ file: f.file, mtimeMs: f.mtimeMs, size: f.size, rec, error });
           scan.done++;
-          if (scan.done % 400 === 0) rebuild(); // let the UI fill in during the first backfill
+          if (batch.length >= 100) flush();
+          if (scan.done % 400 === 0) { flush(); rebuild(); } // let the UI fill in during the first backfill
         }
       };
       await Promise.all(Array.from({ length: concurrency }, worker));
+      flush();
+      if (stale) setMeta('parser_version', CACHE_VERSION); // everything that still exists was re-parsed
       rebuild();
-      if (todo.length) {
-        try { ensureDir(cacheFile); fs.writeFileSync(cacheFile, JSON.stringify(cache)); } catch (e) { console.error('[Usage] cache write failed:', e.message); }
-      }
       scan = { ...scan, state: 'idle', lastScanAt: new Date().toISOString() };
     } catch (e) {
       scan = { ...scan, state: 'idle', error: String(e.message || e) };
@@ -576,21 +678,29 @@ function createUsageStore(opts = {}) {
     // reuse the casing already in use for a tag so COMPANY and company don't split
     const known = new Map(Object.values(tags).flat().map((t) => [t.toLowerCase(), t]));
     const cased = clean.map((t) => known.get(t.toLowerCase()) || t);
+    try {
+      tx(() => {
+        db.prepare('DELETE FROM project_tags WHERE project = ?').run(project);
+        cased.forEach((t, i) => db.prepare('INSERT INTO project_tags (project, tag, pos) VALUES (?, ?, ?)').run(project, t, i));
+      });
+    } catch (e) { console.error('[Usage] tag write failed:', e.message); return false; }
     if (cased.length) tags[project] = cased; else delete tags[project];
-    try { ensureDir(tagsFile); fs.writeFileSync(tagsFile, JSON.stringify(tags, null, 2)); } catch (e) { console.error('[Usage] tag write failed:', e.message); }
     return true;
   }
 
   function setLabel(id, type) {
     if (!TASK_TYPES.includes(type) && type !== null) return false;
     if (!tasks.some((t) => t.id === id)) return false; // only label tasks that exist
+    try {
+      if (type === null) db.prepare('DELETE FROM labels WHERE task_id = ?').run(id);
+      else db.prepare('INSERT INTO labels (task_id, type) VALUES (?, ?) ON CONFLICT(task_id) DO UPDATE SET type = excluded.type').run(id, type);
+    } catch (e) { console.error('[Usage] label write failed:', e.message); return false; }
     if (type === null) delete labels[id]; else labels[id] = type;
-    try { ensureDir(labelsFile); fs.writeFileSync(labelsFile, JSON.stringify(labels, null, 2)); } catch (e) { console.error('[Usage] label write failed:', e.message); }
     rebuild();
     return true;
   }
 
-  return { refresh, refreshIfStale, query, setLabel, setTags, status: () => ({ ...scan, tasks: tasks.length }), _tasks: () => tasks };
+  return { refresh, refreshIfStale, query, setLabel, setTags, status: () => ({ ...scan, tasks: tasks.length, archived: [...sigs.values()].filter((x) => !x.present).length }), close: () => db.close(), dbFile, _tasks: () => tasks };
 }
 
 module.exports = {

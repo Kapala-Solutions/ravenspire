@@ -45,7 +45,7 @@ Ravenspire solves both: it's a real operations panel (cost, labor value, alerts,
 
 ## 🚀 Quick start
 
-Requirements: **Node 18+**, and at least one of [Claude Code](https://claude.com/claude-code) or [OpenAI Codex](https://github.com/openai/codex) — any surface (CLI, VS Code, Claude Desktop). On **macOS/Linux**, also install [PowerShell 7 (`pwsh`)](https://github.com/PowerShell/PowerShell) — the hook scripts run through it, and `npm run setup` uses it automatically. (Windows has it built in.)
+Requirements: **Node 22.13+** (Tokenomics keeps its data in a local SQLite file via the built-in `node:sqlite`, stored at `~/.ravenspire/ravenspire.db`), and at least one of [Claude Code](https://claude.com/claude-code) or [OpenAI Codex](https://github.com/openai/codex) — any surface (CLI, VS Code, Claude Desktop). On **macOS/Linux**, also install [PowerShell 7 (`pwsh`)](https://github.com/PowerShell/PowerShell) — the hook scripts run through it, and `npm run setup` uses it automatically. (Windows has it built in.)
 
 ```bash
 git clone https://github.com/Kapala-Solutions/ravenspire.git
